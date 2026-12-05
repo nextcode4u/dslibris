@@ -107,6 +107,29 @@ bool Layout::text(const char *data, size_t size)
     return !error;
 }
 
+bool Layout::illustration(unsigned index, unsigned rows)
+{
+    const unsigned rows_per_screen = lines_per_page / 2;
+    if (index > 65535 || !rows || rows > rows_per_screen || !flush_word()) return false;
+    if (used && !newline()) return false;
+    unsigned row = line % rows_per_screen;
+    if (row + rows > rows_per_screen) {
+        for (; row < rows_per_screen; ++row)
+            if (!newline()) return false;
+    }
+    const char marker[] = {char(ImageMarker), char(index & 255), char(index >> 8)};
+    if (!append(marker, sizeof marker)) return false;
+    visible = page_visible = true;
+    for (unsigned i = 0; i < rows; ++i)
+        if (!newline()) return false;
+    return true;
+}
+
+bool Layout::section_break()
+{
+    return flush_word() && (!used || newline());
+}
+
 bool Layout::style(bool next_bold, bool next_italic)
 {
     if (!flush_word()) return false;

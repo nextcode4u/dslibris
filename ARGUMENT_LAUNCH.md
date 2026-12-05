@@ -1,8 +1,8 @@
 # Opening a book from a launcher
 
 This fork adds optional `argv[1]` selection to [dslibris](https://github.com/rhaleblian/dslibris),
-the upstream EPUB reader by its original contributors. It does not replace the reader,
-EPUB parser or reading interface.
+the upstream EPUB reader by its original contributors. It preserves the reader
+interface and library workflow.
 
 A launcher passes the reader executable as `argv[0]` and one book path as `argv[1]`:
 
@@ -63,8 +63,8 @@ selected book. This branch started from upstream commit
 
 The `argv-launch` branch contains the fork additions; `main` is kept as an upstream
 baseline. Startup adapters and host tests are separate files, and the original
-EPUB loading routines remain responsible for EPUB decoding. Additional document
-backends live separately in `source/document/` and share a bounded layout layer. The small
+EPUB loading routines still read the package and spine. Illustrated EPUB chapters
+use the BlocksDS document layout. Additional document backends live separately in `source/document/` and share a bounded layout layer. The small
 hooks in existing source are the expected merge points.
 
 ```sh

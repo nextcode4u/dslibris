@@ -21,253 +21,170 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 */
 
 #include "epub.h"
-
-#include <nds.h>
-#include <string.h>
-#include <stdio.h>
-#include <iostream>
-#include <vector>
-#include "book.h"
-#include "main.h"
+#include "document.h"
 #include "parse.h"
-#include "expat.h"
-#include "zlib.h"
 #include "unzip.h"
+#ifdef DSL_DOCUMENTS
+#include "document_book.h"
+#include "epub_images.h"
+#endif
+#include <array>
+#include <cstring>
+#include <memory>
+#include <strings.h>
+#include <vector>
 
-void epub_data_init(epub_data_t *d)
+namespace {
+struct Item {
+    std::string id, href, type;
+};
+
+struct Package {
+    std::string rootfile, title, creator;
+    std::vector<std::string> context;
+    std::vector<Item> manifest;
+    std::vector<std::string> spine;
+};
+
+const char *attribute(const char **attributes, const char *key)
 {
-	d->type = PARSE_CONTAINER;
-	d->ctx.clear();
-	d->ctx.push_back(new std::string("TOP"));
-	d->rootfile = "";
-	d->title = "";
-	d->creator = "";
-	d->metadataonly = false;
-	d->book = nullptr;
+    for (unsigned i = 0; attributes[i]; i += 2)
+        if (!strcmp(attributes[i], key)) return attributes[i + 1];
+    return "";
 }
 
-void epub_data_delete(epub_data_t *d)
+const char *local_name(const char *name)
 {
-	std::vector<std::string*>::iterator it;
-	d->manifest.clear();
-	d->spine.clear();
-	while(d->ctx.back()) d->ctx.pop_back();
+    const char *colon = strrchr(name, ':');
+    return colon ? colon + 1 : name;
 }
 
-void epub_container_start(void *data, const char *el, const char **attr)
+void container_start(void *data, const char *element, const char **attrs)
 {
-	epub_data_t *d = (epub_data_t*)data;
-	if(!strcmp(el,"rootfile"))
-		for(int i=0;attr[i];i+=2)
-			if(!strcmp(attr[i],"full-path"))
-				d->rootfile = attr[i+1];
+    auto &pkg = *static_cast<Package *>(data);
+    if (pkg.rootfile.empty() && !strcmp(local_name(element), "rootfile"))
+        pkg.rootfile = attribute(attrs, "full-path");
 }
 
-void epub_rootfile_start(void *data, const char *el, const char **attr) {
-	epub_data_t *d = (epub_data_t*)data;
-	std::string elem = el;
-	std::string *ctx = d->ctx.back();
-	if (!ctx) return;
-	
-	if(	(*ctx == "manifest" || *ctx == "opf:manifest")
-	&& 	(elem == "item" || elem == "opf:item") ) {
-		epub_item *item = new epub_item;
-		d->manifest.push_back(item);
-		for(int i=0;attr[i];i+=2) {
-			if(!strcmp(attr[i],"id"))
-				item->id = attr[i+1];
-			if(!strcmp(attr[i],"href"))
-				item->href = attr[i+1];
-		}
-	}
-
-	else if (	(*ctx == "spine" || *ctx == "opf:spine")
-	&& 	(elem == "itemref" || elem == "opf:itemref") )
-	{
-		epub_itemref *itemref = new epub_itemref;
-		d->spine.push_back(itemref);
-		for(int i=0;attr[i];i+=2) {
-			if(!strcmp(attr[i],"idref"))
-				itemref->idref = attr[i+1];
-		}
-	}
-
-	else if ( elem == "dc:title" ) {
-		d->title.clear();
-	}
-	
-	else if ( elem == "dc:creator" ) {
-		d->creator.clear();
-	}
-	
-	d->ctx.push_back(new std::string(elem));
-}
-
-void epub_rootfile_end(void *data, const char *el) {
-   	epub_data_t *d = (epub_data_t*)data;
-	d->ctx.pop_back();
-}
-
-void epub_rootfile_char(void *data, const XML_Char *txt, int len) {
-   	epub_data_t *d = (epub_data_t*)data;
-	std::string *ctx = d->ctx.back();
-	if (!ctx) return;
-	
-	if ( *ctx == "dc:title" ) {
-		d->title.append((char*)txt,len);
-	}
-	else if ( *ctx == "dc:creator" ) {
-		d->creator.append((char*)txt,len);
-	}
-}
-
-int epub_parse_currentfile(unzFile uf, epub_data_t *epd)
+void package_start(void *data, const char *element, const char **attrs)
 {
-	int rc = 0;
-	parsedata_t pd;
-	char *filebuf = new char[BUFSIZE];
-	XML_Parser p = XML_ParserCreate(NULL);
-	if(epd->type == PARSE_CONTAINER) {
-		XML_SetUserData(p, epd);
-		XML_SetElementHandler(p, epub_container_start, NULL);
-	}
-	else if(epd->type == PARSE_ROOTFILE) {
-		XML_SetUserData(p, epd);
-		XML_SetElementHandler(p, epub_rootfile_start, epub_rootfile_end);
-		XML_SetCharacterDataHandler(p, epub_rootfile_char);
-	}
-	else if(epd->type == PARSE_CONTENT) {
-		parse_init(&pd);
-		pd.book = epd->book;
-		pd.app = pd.book->GetApp();
-		pd.ts = pd.app->ts;
-		pd.prefs = pd.app->prefs;
-		XML_SetUserData(p, &pd);
-		XML_SetElementHandler(p, xml::book::start, xml::book::end);
-		XML_SetCharacterDataHandler(p, xml::book::chardata);
-		XML_SetDefaultHandler(p, xml::book::fallback);
-		XML_SetProcessingInstructionHandler(p, xml::book::instruction);
-	} else return 0;
-
-	size_t len, len_total=0;
-	enum XML_Status status;
-	do {
-		len = unzReadCurrentFile(uf,filebuf,BUFSIZE);
-		status = XML_Parse(p, filebuf, len, len == 0);
-		if (status == XML_STATUS_ERROR) {
-			rc = status;
-			break;
-		}
-		len_total += len;
-	} while (len);
-
-	XML_ParserFree(p);
-	delete [] filebuf;
-	return(rc);
+    auto &pkg = *static_cast<Package *>(data);
+    const std::string name = local_name(element);
+    if (!pkg.context.empty()) {
+        const auto &parent = pkg.context.back();
+        if (name == "item" && parent == "manifest")
+            pkg.manifest.push_back({attribute(attrs, "id"), attribute(attrs, "href"), attribute(attrs, "media-type")});
+        else if (name == "itemref" && parent == "spine")
+            pkg.spine.emplace_back(attribute(attrs, "idref"));
+    }
+    pkg.context.push_back(name);
 }
 
-int epub(Book *book, std::string name, bool metadataonly)
+void package_end(void *data, const char *)
 {
-	//! Parse EPUB file.
-	//! Set metadataonly to true if you only want the title and author.
-	int rc = 0;
-	static epub_data_t parsedata;
+    static_cast<Package *>(data)->context.pop_back();
+}
 
-	// Parse top-level container XML for the rootfile.
+void package_text(void *data, const char *text, int length)
+{
+    auto &pkg = *static_cast<Package *>(data);
+    if (pkg.context.empty()) return;
+    if (pkg.context.back() == "title") pkg.title.append(text, length);
+    if (pkg.context.back() == "creator") pkg.creator.append(text, length);
+}
 
-	unzFile uf = unzOpen(name.c_str());
-	if (!uf) return rc;
-	rc = unzLocateFile(uf,"META-INF/container.xml",0);
-	if (rc != UNZ_OK) return rc;
-	rc = unzOpenCurrentFile(uf);
-	epub_data_init(&parsedata);
-	parsedata.book = book;
-	parsedata.type = PARSE_CONTAINER;
-	rc = epub_parse_currentfile(uf, &parsedata);
-	rc = unzCloseCurrentFile(uf);
-	
-	// Extract any leading path for the rootfile.
-	// The manifest in the rootfile will list filenames
-	// relative to the rootfile location.
-	std::string folder = "";
-	size_t pos = parsedata.rootfile.find_last_of("/", parsedata.rootfile.length());
-	if(pos < parsedata.rootfile.length()) {
-		folder = parsedata.rootfile.substr(0,pos);
-	}
+bool parse_member(unzFile zip, const std::string &path, XML_Parser parser, size_t budget)
+{
+    if (unzLocateFile(zip, path.c_str(), 1) != UNZ_OK ||
+        unzOpenCurrentFile(zip) != UNZ_OK) return false;
+    std::array<char, 4096> chunk;
+    bool ok = false;
+    for (;;) {
+        int got = unzReadCurrentFile(zip, chunk.data(), chunk.size());
+        if (got < 0 || size_t(got) > budget) break;
+        if (XML_Parse(parser, chunk.data(), got, !got) == XML_STATUS_ERROR) break;
+        budget -= got;
+        if (!got) { ok = true; break; }
+    }
+    return unzCloseCurrentFile(zip) == UNZ_OK && ok;
+}
 
-	rc = unzLocateFile(uf,parsedata.rootfile.c_str(),0);
-	if(rc == UNZ_OK)
-	{
-		rc = unzOpenCurrentFile(uf);
-		epub_data_init(&parsedata);
-		parsedata.book = book;
-		parsedata.type = PARSE_ROOTFILE;
-		epub_parse_currentfile(uf, &parsedata);
-		rc = unzCloseCurrentFile(uf);
-	}
+bool chapter_file(const Item &item)
+{
+    if (item.type == "application/xhtml+xml" || item.type == "text/html") return true;
+    const char *ext = strrchr(item.href.c_str(), '.');
+    return ext && (!strcasecmp(ext, ".xhtml") || !strcasecmp(ext, ".html") || !strcasecmp(ext, ".htm"));
+}
+}
 
-	// Stop here if only metadata is required.
-	if(metadataonly) {
-		if(parsedata.title.length()) {
-			book->SetTitle(parsedata.title.c_str());
-			if(parsedata.creator.length())
-				book->SetAuthor(parsedata.creator);
-		}
-		unzClose(uf);
-		epub_data_delete(&parsedata);
-		return rc;
-	}
+int epub(Book *book, std::string path, bool metadataonly)
+{
+    const size_t xml_limit = isDSiMode() ? 2u * 1024u * 1024u : 512u * 1024u;
+    std::unique_ptr<void, decltype(&unzClose)> zip(unzOpen(path.c_str()), unzClose);
+    if (!zip) return document::ReadError;
+    unz_global_info info{};
+    if (unzGetGlobalInfo(zip.get(), &info) != UNZ_OK) return document::Invalid;
+    if (info.number_entry > 4096) return document::TooLarge;
 
-	// Read the XHTML in the manifest, ordering by spine if needed.
-	parsedata.ctx.clear();
-	parsedata.book = book;
-	parsedata.type = PARSE_CONTENT;
-	std::vector<std::string*> href;
-	if(parsedata.spine.size()) {
-		// Use spine for reading order.
-		std::vector<epub_itemref*>::iterator itemref;
-		for(itemref=parsedata.spine.begin();
-			itemref!=parsedata.spine.end();
-			itemref++) {
-			std::vector<epub_item*>::iterator item;
-			for(item=parsedata.manifest.begin();
-				item!=parsedata.manifest.end();
-				item++) {
-				if((*item)->id == (*itemref)->idref) {
-					std::string *h = new std::string((*item)->href);
-					href.push_back(h);
-				}
-			}
-		}
-	}
-	else {
-		std::vector<epub_item*>::iterator item;
-		for(item=parsedata.manifest.begin();
-			item!=parsedata.manifest.end();
-			item++)
-			href.push_back(new std::string((*item)->href));
-	}
-		
-	std::vector<std::string*>::iterator it;
-	for(it=href.begin();it!=href.end();it++)
-	{
-		size_t pos = (*it)->find_last_of('.');
-		if (pos < (*it)->length())
-		{
-			std::string ext = (*it)->substr(pos);
-			std::string path = folder;
-			if(path.length()) path += "/";
-			path += (*it)->c_str();
-			rc = unzLocateFile(uf,path.c_str(),0);
-			if(rc == UNZ_OK)
-			{
-				rc = unzOpenCurrentFile(uf);
-				epub_parse_currentfile(uf, &parsedata);
-				rc = unzCloseCurrentFile(uf);
-			}
-		}
-	}
-	unzClose(uf);
-	epub_data_delete(&parsedata);
-	return rc;
+    std::unique_ptr<XML_ParserStruct, decltype(&XML_ParserFree)> parser(XML_ParserCreate(nullptr), XML_ParserFree);
+    if (!parser) return document::ReadError;
+    Package pkg;
+    XML_SetUserData(parser.get(), &pkg);
+    XML_SetStartElementHandler(parser.get(), container_start);
+    if (!parse_member(zip.get(), "META-INF/container.xml", parser.get(), xml_limit) || pkg.rootfile.empty())
+        return document::Invalid;
+    if (!XML_ParserReset(parser.get(), nullptr)) return document::ReadError;
+    XML_SetUserData(parser.get(), &pkg);
+    XML_SetElementHandler(parser.get(), package_start, package_end);
+    XML_SetCharacterDataHandler(parser.get(), package_text);
+    if (!parse_member(zip.get(), pkg.rootfile, parser.get(), xml_limit)) return document::Invalid;
+
+    if (metadataonly) {
+        if (!pkg.title.empty()) book->SetTitle(pkg.title.c_str());
+        if (!pkg.creator.empty()) book->SetAuthor(pkg.creator);
+        return document::Ok;
+    }
+
+    std::vector<std::string> chapters;
+    auto add = [&](const Item &item) {
+        if (!chapter_file(item)) return;
+        std::string member;
+#ifdef DSL_DOCUMENTS
+        if (!epub_image::member_path(pkg.rootfile, item.href, member)) return;
+#else
+        size_t slash = pkg.rootfile.find_last_of('/');
+        member = (slash == std::string::npos ? "" : pkg.rootfile.substr(0, slash + 1)) + item.href;
+#endif
+        chapters.push_back(std::move(member));
+    };
+    if (pkg.spine.empty()) {
+        for (const auto &item : pkg.manifest) add(item);
+    } else {
+        for (const auto &id : pkg.spine)
+            for (const auto &item : pkg.manifest)
+                if (item.id == id) { add(item); break; }
+    }
+
+#ifdef DSL_DOCUMENTS
+    for (const auto &item : pkg.manifest)
+        if (item.type == "image/jpeg" || item.type == "image/png")
+            return document_open_illustrated_epub(book, zip.get(), path.c_str(), chapters);
+#endif
+
+    for (const auto &chapter : chapters) {
+        if (!XML_ParserReset(parser.get(), nullptr)) return document::ReadError;
+        parsedata_t pd;
+        parse_init(&pd);
+        pd.book = book;
+        pd.app = book->GetApp();
+        pd.ts = pd.app->ts;
+        pd.prefs = pd.app->prefs;
+        XML_SetUserData(parser.get(), &pd);
+        XML_SetElementHandler(parser.get(), xml::book::start, xml::book::end);
+        XML_SetCharacterDataHandler(parser.get(), xml::book::chardata);
+        XML_SetDefaultHandler(parser.get(), xml::book::fallback);
+        XML_SetProcessingInstructionHandler(parser.get(), xml::book::instruction);
+        if (!parse_member(zip.get(), chapter, parser.get(), xml_limit)) return document::Invalid;
+    }
+    return document::Ok;
 }

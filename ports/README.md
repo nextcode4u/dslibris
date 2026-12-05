@@ -11,6 +11,7 @@ tests. No dependency binaries or download archives are checked in.
 | [MD4C 0.6.0](https://github.com/mity/md4c/tree/v0.6.0) | CommonMark parsing and named HTML entities | MIT, upstream `LICENSE.md` |
 | [PDFio 1.6.6](https://github.com/michaelrsweet/pdfio/tree/v1.6.6) | PDF objects, compression and text streams | Apache-2.0, upstream `LICENSE` and `NOTICE`, including its GPLv2 combination exception |
 | [libmobi 0.12](https://github.com/bfabiszewski/libmobi/tree/v0.12) | PalmDOC, MOBI and KF8 text/decompression | LGPL-3.0-or-later, upstream `COPYING` and `AUTHORS` |
+| [stb_image 2.34](stb/README.md) | JPEG illustrations in EPUB | MIT/public-domain, notice included |
 | [zlib/MiniZip 1.3.2](https://github.com/madler/zlib/tree/v1.3.2) | Headers for upstream's existing MiniZip source | zlib/MiniZip notices |
 
 FreeType 2.14.3, zlib 1.3.2 and libpng 1.6.59 were supplied by Wonderful packages

@@ -38,6 +38,20 @@ std::string attribute(const std::string &tag, const std::string &wanted)
     }
     return {};
 }
+std::string decode_attribute(const std::string &value)
+{
+    std::string decoded;
+    for (size_t i = 0; i < value.size();) {
+        size_t end = value[i] == '&' ? value.find(';', i + 1) : std::string::npos;
+        if (end != std::string::npos && end - i < 64) {
+            decoded += decode_entity(value.substr(i, end - i + 1));
+            i = end + 1;
+        } else {
+            decoded += value[i++];
+        }
+    }
+    return decoded;
+}
 bool is_block(const std::string &name)
 {
     return name == "p" || name == "div" || name == "li" || name == "section" || name == "article"
@@ -48,6 +62,7 @@ struct Frame { std::string name; bool bold, italic, literal, hidden; };
 class Html {
     TextInput &input;
     Sink &sink;
+    const ImageHandler &images;
     std::vector<Frame> stack;
     bool bold = false, italic = false, literal = false, hidden = false;
     bool content = false;
@@ -61,7 +76,9 @@ class Html {
     bool flush() {
         if (!hidden && !text.empty()) {
             if (!sink.text(text.data(), text.size())) return false;
-            content = true;
+            // XHTML indentation is not content and must not push a cover onto the next screen.
+            if (!images || text.find_first_not_of(" \t\r\n") != std::string::npos)
+                content = true;
         }
         text.clear();
         return true;
@@ -117,8 +134,17 @@ class Html {
         if (!hidden && is_block(name) && content && !sink.newline()) return false;
         if (name == "br" || name == "hr") return hidden || sink.newline();
         if (name == "img") {
+            if (hidden) return true;
+            if (images) {
+                std::string src = attribute(value, "src");
+                if (!src.empty()) {
+                    ImageResult result = images(decode_attribute(src));
+                    if (result == ImageResult::Failed) return false;
+                    if (result == ImageResult::Inserted) { content = true; return true; }
+                }
+            }
             std::string alt = attribute(value, "alt");
-            return hidden || sink.text(alt.data(), alt.size());
+            return sink.text(alt.data(), alt.size());
         }
         if (name == "meta" || name == "link" || name == "input" || name == "wbr" || name.empty()) return true;
         if (stack.size() >= 128) { error = TooLarge; return false; }
@@ -135,7 +161,8 @@ class Html {
         return true;
     }
 public:
-    Html(TextInput &input, Sink &sink, bool honor_charset = true) : input(input), sink(sink), honor_charset(honor_charset) {}
+    Html(TextInput &input, Sink &sink, bool honor_charset, const ImageHandler &images)
+        : input(input), sink(sink), images(images), honor_charset(honor_charset) {}
     int run() {
         for (int32_t c; (c = next()) >= 0;) {
             if (!raw_name.empty()) {
@@ -207,12 +234,13 @@ public:
 int read_html(FILE *file, Sink &sink, Limits limits)
 {
     TextInput input(file, limits.input_bytes);
-    return Html(input, sink).run();
+    return Html(input, sink, true, {}).run();
 }
-int read_html_data(const char *data, size_t size, Sink &sink, Limits limits, Encoding encoding, bool honor_charset)
+int read_html_data(const char *data, size_t size, Sink &sink, Limits limits, Encoding encoding,
+                   bool honor_charset, const ImageHandler &images)
 {
     TextInput input(data, size, limits.input_bytes, encoding);
-    return Html(input, sink, honor_charset).run();
+    return Html(input, sink, honor_charset, images).run();
 }
 }
 #endif

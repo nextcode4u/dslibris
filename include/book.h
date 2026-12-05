@@ -8,6 +8,9 @@
 #include "page.h"
 
 #include "document_format.h"
+#ifdef DSL_DOCUMENTS
+#include "epub_images.h"
+#endif
 
 namespace xml::book {
 	void start(void *data, const char *el, const char **attr);
@@ -37,6 +40,9 @@ class Book {
 	int position;  //! as page index.
 	std::list<u16> bookmarks;  //! as page indices.
 	std::vector<class Page*> pages;
+#ifdef DSL_DOCUMENTS
+    std::vector<epub_image::Reference> illustrations;
+#endif
 	App *app;  //! pointer to the App instance.
 public:
 	Book(App *app);
@@ -75,4 +81,7 @@ public:
 	u8   Parse(bool fulltext=true);
 	int  ParseHTML();
 	void Restore();
+#ifdef DSL_DOCUMENTS
+    std::vector<epub_image::Reference> &Illustrations() { return illustrations; }
+#endif
 };

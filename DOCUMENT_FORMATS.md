@@ -7,7 +7,7 @@ case-insensitive; directory names resembling books are skipped.
 
 | Files | Reading behavior |
 | --- | --- |
-| `.epub`, `.kepub` | Original EPUB loader, metadata and book indexing; `.kepub.epub` also matches |
+| `.epub`, `.kepub` | EPUB reading order and metadata, with local JPEG/PNG illustrations in the BlocksDS build; `.kepub.epub` also matches |
 | `.txt`, `.text` | UTF-8 and BOM-marked UTF-16LE/BE text, CR/LF/CRLF newlines, blank lines and tab indentation |
 | `.md`, `.markdown` | CommonMark text, headings, bold/italic, lists, code blocks, link labels, image alt text and simple table text |
 | `.pdf` | Extracted text reflowed into reader pages; no original page layout or image rendering |
@@ -27,6 +27,24 @@ For example, a launcher can pass `sd:/media/Books/Notes.md` or
 `sd:/media/Books/Manual.pdf` as one argument to `dslibris-blocksds.nds`.
 No argument opens the normal library. Unsupported extensions are not listed.
 See [ARGUMENT_LAUNCH.md](ARGUMENT_LAUNCH.md) for the existing mount/path behavior.
+
+## EPUB illustrations
+
+The BlocksDS build fits JPEG and PNG illustrations to one rotated screen without
+cropping or stretching. Images stay in the reading order, including covers and
+image-only sections. Small pictures can share a screen with text. The reader
+decodes only images on the displayed spread and does not extract files onto the SD
+card. Missing or oversized images fall back to their alt text when available.
+
+This is reflowed text and artwork, not fixed-layout EPUB or SVG rendering.
+Existing saved positions and bookmarks are page numbers, so they can point to a
+different spread in an illustrated book after this update. Positions saved with
+the new layout reopen normally.
+
+For native regression checks, prepare the host dependencies with
+`python3 tools/prepare_dependencies.py --host` and run
+`sh tests/run-epub-image-tests.sh` with libpng development headers and library
+installed. The image fixtures are synthetic.
 
 ## TXT and Markdown
 

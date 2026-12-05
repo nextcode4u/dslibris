@@ -21,6 +21,11 @@
 #include "utf8.h"
 
 #include "page.h"
+#ifdef DSL_DOCUMENTS
+#include "document.h"
+#include <memory>
+#include <new>
+#endif
 
 #include <string.h>
 #include <list>
@@ -65,6 +70,25 @@ void Page::Draw()
 void Page::Draw(Text *ts)
 {
 	//! Write to offscreen buffer, then blit to video memory, for both screens.
+#ifdef DSL_DOCUMENTS
+    ts->SetStyle(TEXT_STYLE_REGULAR);
+    const bool dsi = isDSiMode();
+    epub_image::Archive artwork(dsi);
+#ifndef OFFSCREEN
+    // Keep the current spread visible while the next illustration decodes.
+    const size_t screen_pixels = size_t(ts->display.height) * ts->display.height;
+    u16 *const vram_left = ts->screenleft;
+    u16 *const vram_right = ts->screenright;
+    std::unique_ptr<u16[]> staging;
+    if (dsi && length && memchr(buf, document::ImageMarker, length)) {
+        staging.reset(new (std::nothrow) u16[screen_pixels * 2]);
+        if (staging) {
+            ts->screenleft = staging.get();
+            ts->screenright = staging.get() + screen_pixels;
+        }
+    }
+#endif
+#endif
 	ts->InitPen();
 	ts->linebegan = false;
 	ts->italic = false;
@@ -86,6 +110,26 @@ void Page::Draw(Text *ts)
 	while (i<length)
 	{
 		u32 c = buf[i];
+#ifdef DSL_DOCUMENTS
+        if (c == document::ImageMarker) {
+            if (length - i < 3) break;
+            unsigned index = buf[i + 1] | (unsigned(buf[i + 2]) << 8);
+            i += 3;
+            if (index < book->Illustrations().size()) {
+                const auto &image = book->Illustrations()[index];
+                if (!artwork.opened()) {
+                    std::string path = std::string(book->GetFolderName()) + "/" + book->GetFileName();
+                    artwork.open(path.c_str());
+                }
+                const int x = (ts->display.width - image.width + ts->margin.left - ts->margin.right) / 2;
+                const int y = ts->GetPenY() - ts->GetHeight();
+                if (!artwork.draw(image, ts->GetScreen(), ts->display.height,
+                                  ts->display.width, ts->display.height, x, y))
+                    ts->PrintString("[Image unavailable]");
+            }
+            continue;
+        }
+#endif
 		if (c == '\n')
 		{
 			// line break, page breaking if necessary
@@ -145,6 +189,15 @@ void Page::Draw(Text *ts)
 	}
 
 	DrawNumber(ts);
+#if defined(DSL_DOCUMENTS) && !defined(OFFSCREEN)
+    if (staging) {
+        memcpy(vram_left, ts->screenleft, screen_pixels * sizeof(u16));
+        memcpy(vram_right, ts->screenright, screen_pixels * sizeof(u16));
+        ts->screenleft = vram_left;
+        ts->screenright = vram_right;
+        ts->SetScreen(vram_right);
+    }
+#endif
 #ifdef OFFSCREEN
 	ts->SetScreen(ts->screenright);
 	ts->CopyScreen(ts->offscreen, ts->screen);

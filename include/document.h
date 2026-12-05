@@ -33,6 +33,9 @@ public:
     virtual bool page(const char *data, size_t length) = 0;
 };
 
+// Page byte 6 is reserved for a two-byte little-endian illustration index.
+constexpr unsigned char ImageMarker = 6;
+
 class Layout : public Sink {
 public:
     Layout(Output &output, unsigned width, unsigned lines_per_screen, Limits limits);
@@ -40,6 +43,8 @@ public:
     bool newline() override;
     bool style(bool bold, bool italic) override;
     bool preformatted(bool enabled) override;
+    bool illustration(unsigned index, unsigned rows);
+    bool section_break();
     int finish();
 private:
     Output &output;

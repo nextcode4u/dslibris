@@ -763,6 +763,9 @@ void Book::Restore()
 
 void Book::Close()
 {
+#ifdef DSL_DOCUMENTS
+    illustrations.clear();
+#endif
 	std::vector<Page*>::iterator it = pages.begin();
 	while (it != pages.end()) {
 	    delete *it;
