@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <functional>
 #include <string>
 #include "document_format.h"
 
@@ -15,6 +16,16 @@ struct Limits {
     size_t output_bytes;
     size_t pages;
 };
+
+enum class ImageResult { Unavailable, Inserted, Failed };
+struct FileImage {
+    uint32_t offset;
+    uint32_t length;
+};
+using FileImageHandler = std::function<ImageResult(FileImage)>;
+using ImageHandler = std::function<ImageResult(const std::string &, const std::string &)>;
+using PathImageHandler = std::function<ImageResult(const std::string &)>;
+using PackageImageHandler = std::function<ImageResult(const std::string &, const std::string &)>;
 
 class Sink {
 public:
@@ -61,14 +72,14 @@ private:
 };
 
 int read_text(FILE *file, Sink &sink, Limits limits);
-int read_markdown_data(const char *data, size_t size, Sink &sink, Limits limits);
-int read_markdown(FILE *file, Sink &sink, Limits limits);
-int read_html(FILE *file, Sink &sink, Limits limits);
+int read_markdown_data(const char *data, size_t size, Sink &sink, Limits limits, const PathImageHandler &images = {});
+int read_markdown(FILE *file, Sink &sink, Limits limits, const PathImageHandler &images = {});
+int read_html(FILE *file, Sink &sink, Limits limits, const ImageHandler &images = {});
 int read_xml_book(const char *path, format_t format, Sink &sink, Limits limits);
 int read_pml(FILE *file, Sink &sink, Limits limits);
 int read_tcr(FILE *file, Sink &sink, Limits limits);
 int read_rtf(FILE *file, Sink &sink, Limits limits);
-int read_package(const char *path, format_t format, Sink &sink, Limits limits);
-int read_mobi(const char *path, Sink &sink, Limits limits);
+int read_package(const char *path, format_t format, Sink &sink, Limits limits, const PackageImageHandler &images = {});
+int read_mobi(const char *path, Sink &sink, Limits limits, const FileImageHandler &images = {});
 int read_pdf(const char *path, Sink &sink, Limits limits);
 }

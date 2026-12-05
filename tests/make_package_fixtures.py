@@ -67,3 +67,12 @@ archive('Markdown.txtz', {'index.md': '# MARKDOWN ZIP\n\n**bold** text Ω.'})
 
 archive('LargeMarkdown.txtz', {'book.md': 'x'*(256*1024+1)})
 archive('BigDirectory.htmlz', {'index.html': '<p>Readable</p>', **{'x'*440+str(i)+'.bin': b'' for i in range(300)}})
+
+illustrations = '<img src="art&amp;bird.jpg" alt="omit this caption" /> <img src="missing.jpg" alt="missing caption" />'
+archive('Illustrated.htmlz', {'index.html': '<p>' + illustrations + '</p>'})
+archive('Illustrated.txtz', {'index.md': '![omit this caption](art&amp;bird.jpg) ![missing caption](missing.jpg)'})
+versions = {**chapters}
+versions['Text/first chapter.xhtml'] = versions['Text/first chapter.xhtml'].replace('</body>', illustrations + '</body>')
+(root / 'Illustrated.opf').write_text(package)
+archive('Illustrated.oebzip', {'OEB/book.opf': package, **{'OEB/'+name: data for name, data in versions.items()}})
+(root / 'Text/first chapter.xhtml').write_text(versions['Text/first chapter.xhtml'])

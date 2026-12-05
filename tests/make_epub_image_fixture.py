@@ -14,8 +14,12 @@ RED = (
 )
 GREEN = "iVBORw0KGgoAAAANSUhEUgAAAAwAAAAICAYAAADN5B7xAAAAGElEQVR42mNk+MXQwEACYGIgEYxqIAYAAEzCAYpi2+S1AAAAAElFTkSuQmCC"
 
-with ZipFile(Path(sys.argv[1]), "w") as archive:
-    red = b64decode(RED)
+path = Path(sys.argv[1])
+red = b64decode(RED)
+# An APP2 block pushes the dimensions past the old 32 KiB probe bound.
+metadata = b"\xff\xe2" + (33 * 1024 + 2).to_bytes(2, "big") + bytes(33 * 1024)
+Path(str(path) + ".records").write_bytes(b"start" + red[:2] + metadata + red[2:] + b"different record")
+with ZipFile(path, "w") as archive:
     jpeg = bytearray(red)
     frame = jpeg.index(b"\xff\xc0")
     jpeg[frame + 5:frame + 9] = b"\x08\x00\x08\x00"

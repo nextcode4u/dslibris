@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <unordered_map>
 
@@ -16,11 +17,16 @@ struct Reference {
     unsigned width = 0;
     unsigned height = 0;
     Position entry;
+    uint32_t file_offset = 0;
+    uint32_t file_bytes = 0;
 };
 
 // Resolve only ZIP members. Neither URLs nor host filesystem paths are opened.
 bool member_path(const std::string &chapter, const std::string &src, std::string &result);
 void fit(unsigned &width, unsigned &height, unsigned max_width, unsigned max_height);
+bool probe_file(FILE *file, Reference &ref, bool dsi);
+bool draw_file(FILE *file, const Reference &ref, bool dsi, uint16_t *screen, unsigned stride,
+               unsigned width, unsigned height, int x, int y);
 
 class Archive {
     void *zip = nullptr;

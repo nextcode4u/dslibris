@@ -83,6 +83,37 @@ struct Png {
         return png_image_begin_read_from_memory(&image, bytes.data.get(), bytes.length);
     }
 };
+unsigned max_pixels(bool dsi) { return (dsi ? 1024u : 512u) * 1024u; }
+unsigned max_bytes(bool dsi) { return (dsi ? 2048u : 512u) * 1024u; }
+
+Bytes read_file(FILE *file, const Reference &ref, unsigned limit, unsigned prefix = 0)
+{
+    if (!file || !ref.file_bytes || ref.file_bytes > limit ||
+        ref.file_offset > INT32_MAX || ref.file_bytes > INT32_MAX - ref.file_offset ||
+        fseek(file, ref.file_offset, SEEK_SET)) return {};
+    unsigned size = prefix ? std::min<unsigned>(ref.file_bytes, prefix) : ref.file_bytes;
+    Bytes bytes{std::unique_ptr<unsigned char[]>(new (std::nothrow) unsigned char[size]), size};
+    if (!bytes.data || fread(bytes.data.get(), 1, size, file) != size) return {};
+    return bytes;
+}
+
+bool dimensions(const Bytes &bytes, unsigned &width, unsigned &height)
+{
+    if (!bytes.data) return false;
+    if (is_png(bytes)) {
+        Png png;
+        if (!png.begin(bytes)) return false;
+        width = png.image.width;
+        height = png.image.height;
+        return true;
+    }
+    int w, h, channels;
+    if (!stbi_info_from_memory(bytes.data.get(), bytes.length, &w, &h, &channels)) return false;
+    width = w;
+    height = h;
+    return true;
+}
+
 }
 
 bool member_path(const std::string &chapter, const std::string &src, std::string &result)
@@ -137,8 +168,7 @@ void fit(unsigned &width, unsigned &height, unsigned max_width, unsigned max_hei
 }
 
 Archive::Archive(bool dsi)
-    : pixel_limit(dsi ? 1024u * 1024u : 512u * 1024u),
-      byte_limit(dsi ? 2u * 1024u * 1024u : 512u * 1024u)
+    : pixel_limit(max_pixels(dsi)), byte_limit(max_bytes(dsi))
 {}
 
 Archive::~Archive() { if (zip) unzClose(zip); }
@@ -190,24 +220,11 @@ bool Archive::probe(Reference &image)
     if (!locate(zip, image.member)) return false;
     auto found = members.find(image.member);
     if (found != members.end()) image.entry = found->second;
-    for (unsigned prefix : {2048u, 32u * 1024u}) {
+    for (unsigned prefix : {2048u, 32u * 1024u, 64u * 1024u}) {
         auto bytes = read_member(zip, byte_limit, prefix);
         if (!bytes.data) return false;
-        if (is_png(bytes)) {
-            Png png;
-            if (png.begin(bytes)) {
-                image.width = png.image.width;
-                image.height = png.image.height;
-                return sizes_ok(image.width, image.height, pixel_limit);
-            }
-        } else {
-            int w, h, channels;
-            if (stbi_info_from_memory(bytes.data.get(), bytes.length, &w, &h, &channels)) {
-                image.width = w;
-                image.height = h;
-                return sizes_ok(image.width, image.height, pixel_limit);
-            }
-        }
+        if (epub_image::dimensions(bytes, image.width, image.height))
+            return sizes_ok(image.width, image.height, pixel_limit);
         if (bytes.length < prefix) break;
         if (!locate_member(zip, image.member, image.entry)) return false;
     }
@@ -223,16 +240,14 @@ bool Archive::dimensions(const std::string &member, unsigned &width, unsigned &h
     return true;
 }
 
-bool Archive::draw(const Reference &ref, uint16_t *screen, unsigned stride,
-                   unsigned width, unsigned height, int x, int y)
+namespace {
+bool draw_bitmap(const Bytes &bytes, unsigned pixel_limit, const Reference &ref, uint16_t *screen,
+                 unsigned stride, unsigned width, unsigned height, int x, int y)
 {
+    if (!bytes.data) return false;
     if (!screen || width > stride || x < 0 || y < 0 ||
         unsigned(x) >= width || unsigned(y) >= height || !ref.width || !ref.height ||
         ref.width > width - x || ref.height > height - y) return false;
-    if (!locate_member(zip, ref.member, ref.entry)) return false;
-    auto bytes = read_member(zip, byte_limit);
-    if (!bytes.data) return false;
-
     unsigned w, h, channels = 3;
     std::unique_ptr<unsigned char[]> png_pixels;
     std::unique_ptr<unsigned char, decltype(&stbi_image_free)> jpeg_pixels(nullptr, stbi_image_free);
@@ -276,6 +291,35 @@ bool Archive::draw(const Reference &ref, uint16_t *screen, unsigned stride,
         }
     }
     return true;
+}
+}
+
+bool Archive::draw(const Reference &ref, uint16_t *screen, unsigned stride,
+                   unsigned width, unsigned height, int x, int y)
+{
+    if (!locate_member(zip, ref.member, ref.entry)) return false;
+    return draw_bitmap(read_member(zip, byte_limit), pixel_limit, ref, screen, stride, width, height, x, y);
+}
+
+bool probe_file(FILE *file, Reference &ref, bool dsi)
+{
+    // Metadata such as ICC profiles can precede the JPEG dimensions.
+    // Keep common probes small and cap the fallback rather than loading the whole image.
+    for (unsigned prefix : {2048u, 32u * 1024u, 64u * 1024u}) {
+        const auto bytes = read_file(file, ref, max_bytes(dsi), prefix);
+        if (!bytes.data) return false;
+        if (dimensions(bytes, ref.width, ref.height))
+            return sizes_ok(ref.width, ref.height, max_pixels(dsi));
+        if (bytes.length < prefix) break;
+    }
+    return false;
+}
+
+bool draw_file(FILE *file, const Reference &ref, bool dsi, uint16_t *screen, unsigned stride,
+               unsigned width, unsigned height, int x, int y)
+{
+    return draw_bitmap(read_file(file, ref, max_bytes(dsi)), max_pixels(dsi), ref,
+                       screen, stride, width, height, x, y);
 }
 }
 #endif

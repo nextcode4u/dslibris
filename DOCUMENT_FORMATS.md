@@ -9,17 +9,17 @@ case-insensitive; directory names resembling books are skipped.
 | --- | --- |
 | `.epub`, `.kepub` | EPUB reading order and metadata, with local JPEG/PNG illustrations in the BlocksDS build; `.kepub.epub` also matches |
 | `.txt`, `.text` | UTF-8 and BOM-marked UTF-16LE/BE text, CR/LF/CRLF newlines, blank lines and tab indentation |
-| `.md`, `.markdown` | CommonMark text, headings, bold/italic, lists, code blocks, link labels, image alt text and simple table text |
+| `.md`, `.markdown` | CommonMark text, headings, emphasis, lists, code blocks, links, tables and local JPEG/PNG illustrations |
 | `.pdf` | Extracted text reflowed into reader pages; no original page layout or image rendering |
-| `.html`, `.htm`, `.xhtml` | Local text, headings, basic emphasis, lists, code blocks and HTML entities |
+| `.html`, `.htm`, `.xhtml` | Local text, headings, emphasis, code blocks, HTML entities and JPEG/PNG illustrations |
 | `.fb2`, `.fb2.zip`, `.fbz` | FictionBook body text, headings, emphasis, verse and notes; ZIP entries are read without extraction |
 | `.rtf` | Rich Text Format paragraphs, direct bold/italic, Unicode and Windows-1252/1251 text |
-| `.pdb`, `.prc`, `.mobi`, `.azw`, `.azw3` | PalmDOC or unencrypted Mobipocket/KF8 text, selected by container contents |
+| `.pdb`, `.prc`, `.mobi`, `.azw`, `.azw3` | PalmDOC text, or unencrypted Mobipocket/KF8 with JPEG/PNG illustration references |
 | `.docx`, `.odt` | Main document text and simple table rows from the Office/OpenDocument ZIP |
-| `.opf`, `.oeb` | Unpacked OPF/OEB package, with local chapters read in spine order |
-| `.oebzip` | ZIP containing one OPF package and its local chapters |
-| `.htmlz` | One top-level HTML/XHTML document inside ZIP |
-| `.txtz` | One TXT/TEXT or Markdown document inside ZIP |
+| `.opf`, `.oeb` | Unpacked OPF/OEB package, with chapters and local JPEG/PNG illustrations in reading order |
+| `.oebzip` | ZIP containing one OPF package, its chapters and its JPEG/PNG illustrations |
+| `.htmlz` | One top-level HTML/XHTML document and local JPEG/PNG illustrations inside ZIP |
+| `.txtz` | One TXT/TEXT or Markdown document inside ZIP, with local JPEG/PNG illustrations for Markdown |
 | `.pml`, `.pmlz` | Palm Markup text, basic emphasis, headings, link labels and notes |
 | `.tcr` | Dictionary-compressed text, reflowed after bounded decompression |
 
@@ -28,7 +28,7 @@ For example, a launcher can pass `sd:/media/Books/Notes.md` or
 No argument opens the normal library. Unsupported extensions are not listed.
 See [ARGUMENT_LAUNCH.md](ARGUMENT_LAUNCH.md) for the existing mount/path behavior.
 
-## EPUB illustrations
+## Illustrations
 
 The BlocksDS build fits JPEG and PNG illustrations to one rotated screen without
 cropping or stretching. Images stay in the reading order, including covers and
@@ -36,7 +36,14 @@ image-only sections. Small pictures can share a screen with text. The reader
 decodes only images on the displayed spread and does not extract files onto the SD
 card. Missing or oversized images fall back to their alt text when available.
 
-This is reflowed text and artwork, not fixed-layout EPUB or SVG rendering.
+EPUB, MOBI, HTML, Markdown, OPF/OEB, OEBZIP, HTMLZ and Markdown-in-TXTZ share
+this renderer. Local paths are resolved under the book folder or archive.
+The reader never downloads remote images. Classic unencrypted MOBI books using
+uncompressed or PalmDOC-compressed text read picture records from the card as
+needed. Large KF8 or Huff/CDIC books are still limited by the fallback parser's
+memory budget.
+
+This is reflowed text and artwork, not original page layout or SVG rendering.
 Existing saved positions and bookmarks are page numbers, so they can point to a
 different spread in an illustrated book after this update. Positions saved with
 the new layout reopen normally.
@@ -52,8 +59,8 @@ TXT preserves explicit line breaks and wraps long lines/words to the screen.
 A BOM selects UTF-16LE/BE; otherwise the input is UTF-8. Legacy code pages are
 not guessed. Invalid Unicode is replaced with a replacement character; input bytes cannot inject the reader's formatting controls.
 
-Markdown uses MD4C. Links display their labels and images display alt text;
-there is no web browser, image loader or syntax highlighting. Fenced code preserves
+Markdown uses MD4C. Links display their labels. Supported local images are
+displayed, and unavailable images fall back to their alt text. Fenced code preserves
 indentation but uses the selected reading font. Tables are flattened into rows
 with separators. Numeric Unicode entities and MD4C's complete named HTML entity table are decoded;
 unknown names remain literal. Raw HTML has no rendering
@@ -65,8 +72,8 @@ pixel-equivalent HTML preview.
 HTML/XHTML reading is a bounded text extractor, not a browser. It preserves
 headings, direct bold/italic, paragraphs, simple list markers and preformatted
 text. HTML entities and CDATA are decoded; comments, head metadata, scripts and
-styles are omitted. Image alt labels can appear but images, CSS, JavaScript and
-linked resources are never loaded. UTF-8/UTF-16 BOMs and common declared UTF-8,
+styles are omitted. Local JPEG and PNG images are supported. CSS, JavaScript and
+remote resources are never loaded. UTF-8/UTF-16 BOMs and common declared UTF-8,
 Windows-1252/1251 and ISO-8859-1 encodings are supported. Unrecognized encodings
 are rejected. Malformed markup can be rejected rather than repaired like a browser.
 
@@ -168,11 +175,12 @@ archives need OCR or a separate image/page reader to become readable text.
 
 ## PalmDOC and Mobipocket/Kindle
 
-libmobi decodes uncompressed, PalmDOC-compressed and Huff/CDIC-compressed text.
-PalmDOC (`TEXt/REAd`) uses Windows-1252; MOBI uses its declared UTF-8 or Windows-1252.
-KF8 reconstructs the HTML skeleton/fragment stream before text reflow. Dual-format
-books use libmobi's KF8 selection. Images, CSS, embedded fonts, multimedia, original
-page layout, interactive links and dictionary lookups are not provided. Library
+Classic illustrated MOBI reads uncompressed or PalmDOC-compressed records directly.
+The libmobi fallback handles Huff/CDIC, plain PalmDOC and KF8 reconstruction.
+PalmDOC (`TEXt/REAd`) uses Windows-1252. MOBI uses its declared UTF-8 or Windows-1252.
+Dual-format books use libmobi's KF8 selection. JPEG and PNG references are
+supported. CSS, embedded fonts, multimedia, original page layout, interactive
+links and dictionary lookups are not provided. Library
 labels use the filename. PDB/PRC are containers, so unrelated Palm applications or
 ebook encodings are not accepted just because their extension matches.
 
@@ -182,9 +190,10 @@ not new supported formats. Convert these to an unprotected, supported text forma
 first; image-only books need a different image/page renderer.
 
 The record table is checked before loading; at most 4096 records are accepted.
-Compressed records and reconstructed text coexist in memory, so these formats
-use tighter file limits. Reconstructed raw text is capped at twice the page-data
-budget, up to 2 MiB, and actual allocations can still fail below those limits.
+The fallback holds compressed records and reconstructed text at once, so it has
+a tighter file limit. The classic path only buffers text and the current image.
+Text and decoded images are still bounded, and allocations can fail below those
+limits.
 
 ## PDF scope
 
@@ -206,7 +215,7 @@ Limits prevent silently truncating a document:
 | Bound | DS | DSi |
 | --- | --- | --- |
 | Text/PDF/HTML/XML/RTF input bytes | 2 MiB | 8 MiB |
-| PalmDOC/MOBI compressed file | 256 KiB | 1 MiB |
+| PalmDOC/MOBI fallback file or classic MOBI text budget | 256 KiB | 1 MiB |
 | Markdown source (loaded for MD4C) | 256 KiB | 1 MiB |
 | Generated page data | 384 KiB | 2 MiB |
 | Reader page count | 1024 | 4096 |

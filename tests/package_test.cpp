@@ -37,6 +37,26 @@ int main(int argc, char **argv)
     Capture text; assert(!read("Book.txtz",text,limits)); assert(text.value == "TXTZ START\nCafé Ω.\nTXTZ END");
     Capture markdown; assert(!read("Markdown.txtz",markdown,limits));
     assert(markdown.bold && markdown.value.find("MARKDOWN ZIP") != std::string::npos);
+    for (const auto *name : {"Illustrated.htmlz", "Illustrated.txtz", "Illustrated.oebzip", "Illustrated.opf"}) {
+        Capture out;
+        unsigned images = 0;
+        std::string expected_chapter = std::string(name).find("oebzip") != std::string::npos
+            ? "OEB/Text/first chapter.xhtml" : std::string(name).find(".opf") != std::string::npos
+            ? "Text/first chapter.xhtml" : std::string(name).find(".txtz") != std::string::npos
+            ? "index.md" : "index.html";
+        auto image = [&](const std::string &chapter, const std::string &src) {
+            assert(chapter == expected_chapter);
+            if (src == "missing.jpg") return document::ImageResult::Unavailable;
+            assert(src == "art&bird.jpg");
+            ++images;
+            out.value += "[image]";
+            return document::ImageResult::Inserted;
+        };
+        assert(!document::read_package((root+name).c_str(),document_format(name),out,limits,image));
+        assert(images == 1 && out.value.find("[image]") != std::string::npos);
+        assert(out.value.find("omit this caption") == std::string::npos);
+        assert(out.value.find("missing caption") != std::string::npos);
+    }
     Capture utf16; assert(!read("Utf16.txtz",utf16,limits)); assert(utf16.value == "UTF16 Ω");
     for (const char *name : {"Ambiguous.htmlz", "Ambiguous.txtz", "Multiple.oebzip", "Duplicate.opf", "MissingRef.opf", "WrongRoot.opf", "BadCRC.txtz"}) {
         Capture out; assert(read(name,out,limits) == document::Invalid);

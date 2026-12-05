@@ -137,8 +137,9 @@ class Html {
             if (hidden) return true;
             if (images) {
                 std::string src = attribute(value, "src");
-                if (!src.empty()) {
-                    ImageResult result = images(decode_attribute(src));
+                std::string record = attribute(value, "recindex");
+                if (!src.empty() || !record.empty()) {
+                    ImageResult result = images(decode_attribute(src), record);
                     if (result == ImageResult::Failed) return false;
                     if (result == ImageResult::Inserted) { content = true; return true; }
                 }
@@ -231,10 +232,10 @@ public:
     }
 };
 }
-int read_html(FILE *file, Sink &sink, Limits limits)
+int read_html(FILE *file, Sink &sink, Limits limits, const ImageHandler &images)
 {
     TextInput input(file, limits.input_bytes);
-    return Html(input, sink, true, {}).run();
+    return Html(input, sink, true, images).run();
 }
 int read_html_data(const char *data, size_t size, Sink &sink, Limits limits, Encoding encoding,
                    bool honor_charset, const ImageHandler &images)

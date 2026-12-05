@@ -207,7 +207,7 @@ public:
     }
 };
 }
-int read_package(const char *path, format_t format, Sink &sink, Limits limits)
+int read_package(const char *path, format_t format, Sink &sink, Limits limits, const PackageImageHandler &images)
 {
     if (format != FORMAT_OPF && format != FORMAT_OEB_ZIP && format != FORMAT_HTML_ZIP
         && format != FORMAT_TEXT_ZIP && format != FORMAT_PML_ZIP) return Unsupported;
@@ -230,6 +230,10 @@ int read_package(const char *path, format_t format, Sink &sink, Limits limits)
         if (matches.size() != 1) return Invalid; // Avoid silently losing chapters.
         selected = matches.front();
     }
+    auto html_images = [&](const std::string &chapter) -> ImageHandler {
+        if (!images) return {};
+        return [&, chapter](const std::string &src, const std::string &) { return images(chapter, src); };
+    };
     std::string data;
     size_t entry_limit = std::min(limits.input_bytes, limits.output_bytes);
     int status = files.read(selected, data, format == FORMAT_OPF || format == FORMAT_OEB_ZIP
@@ -240,10 +244,13 @@ int read_package(const char *path, format_t format, Sink &sink, Limits limits)
         Limits markdown = limits;
         size_t budget = limits.output_bytes <= 384*1024 ? 256*1024 : 1024*1024;
         markdown.input_bytes = std::min(markdown.input_bytes, budget);
-        return read_markdown_data(data.data(), data.size(), sink, markdown);
+        PathImageHandler markdown_images;
+        if (images) markdown_images = [&](const std::string &src) { return images(selected, src); };
+        return read_markdown_data(data.data(), data.size(), sink, markdown, markdown_images);
     }
     if (format == FORMAT_TEXT_ZIP) return read_text_data(data.data(), data.size(), sink, limits, Encoding::Utf8);
-    if (format == FORMAT_HTML_ZIP) return read_html_data(data.data(), data.size(), sink, limits, Encoding::Utf8, true);
+    if (format == FORMAT_HTML_ZIP)
+        return read_html_data(data.data(), data.size(), sink, limits, Encoding::Utf8, true, html_images(selected));
     Package package;
     status = package.parse(data);
     if (status) return status;
@@ -256,11 +263,12 @@ int read_package(const char *path, format_t format, Sink &sink, Limits limits)
             && chapter.type != "text/x-oeb1-document") return Unsupported;
         std::string name;
         if (!chapter_path(chapter.href, name)) return Unsupported;
-        status = files.read(parent(selected)+name, data, entry_limit);
+        name = parent(selected) + name;
+        status = files.read(name, data, entry_limit);
         if (status) return status;
         if (!sink.style(false, false) || !sink.preformatted(false)) return LayoutError;
         status = plain ? read_text_data(data.data(), data.size(), sink, limits, Encoding::Utf8)
-                       : read_html_data(data.data(), data.size(), sink, limits, Encoding::Utf8, true);
+                       : read_html_data(data.data(), data.size(), sink, limits, Encoding::Utf8, true, html_images(name));
         if (status) return status;
         if (!sink.newline()) return LayoutError;
     }

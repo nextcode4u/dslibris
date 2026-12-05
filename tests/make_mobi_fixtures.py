@@ -48,3 +48,41 @@ struct.pack_into('>I', bad, 86, 0x7fffffff)
 
 book('Book.azw3', html, mobi=True, kf8=True)
 book('Legacy.azw3', '<meta charset="windows-1252"><p>Café smart “quotes”.</p>', mobi=True, kf8=True, encoding=1252)
+
+def picture_book(name, *, flags=3, encrypted=False, bad_trailer=False, kf8=False):
+    # Deliberately larger than the reader's markup budget. The last record is
+    # unused and should never be buffered by the classic MOBI path.
+    text = (b'<p>Before <img recindex="00001" alt="first"> after</p>'
+            b'<img src="kindle:embed:0002?mime=image/png" alt="second">'
+            b'<img recindex="999999999" alt="unavailable">')
+    record0 = bytearray(248)
+    struct.pack_into('>HHIHHHH', record0, 0, 2, 0, len(text), 1, 4096, int(encrypted), 0)
+    record0[16:20] = b'MOBI'
+    struct.pack_into('>IIIII', record0, 20, 232, 2, 65001, 42, 6)
+    struct.pack_into('>I', record0, 40, 0xffffffff)
+    struct.pack_into('>I', record0, 108, 2)
+    struct.pack_into('>H', record0, 242, flags)
+    if kf8:
+        # Use the working KF8 fixture header and add its first image record.
+        raw = (root / 'Book.azw3').read_bytes()
+        start, end = struct.unpack_from('>I4xI', raw, 78)
+        record0[16:] = raw[start+16:end]
+        struct.pack_into('>I', record0, 108, 2)
+    payload = b''.join(bytes([len(text[i:i+8])]) + text[i:i+8] for i in range(0, len(text), 8))
+    if flags:
+        payload += b'\x00\x81' if not bad_trailer else b'\x00\xff'
+    records = [record0, payload, b'\xff\xd8\xff\xd9', b'\x89PNG\r\n\x1a\n', b'\0' * (32 if kf8 else 2 * 1024 * 1024)]
+    header = bytearray(78)
+    header[60:68] = b'BOOKMOBI'
+    struct.pack_into('>H', header, 76, len(records))
+    offset = len(header) + len(records) * 8 + 2
+    table = bytearray()
+    for i, record in enumerate(records):
+        table.extend(struct.pack('>II', offset, i))
+        offset += len(record)
+    (root / name).write_bytes(header + table + b'\0\0' + b''.join(records))
+
+picture_book('Illustrated.mobi')
+picture_book('IllustratedEncrypted.mobi', encrypted=True)
+picture_book('IllustratedBadTrailer.mobi', bad_trailer=True)
+picture_book('Illustrated.azw3', flags=0, kf8=True)

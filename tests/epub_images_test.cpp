@@ -65,13 +65,27 @@ int main(int argc, char **argv)
     assert(!archive.draw({"OPS/images/a b.jpg", 6, 4}, screen.data(), 32, 20, 20, 15, 5));
     assert(!archive.draw({"OPS/images/broken.jpg", 6, 4}, screen.data(), 32, 20, 20, 7, 5));
 
+    FILE *book = fopen((std::string(argv[1]) + ".records").c_str(), "rb");
+    assert(book);
+    Reference recorded{};
+    recorded.file_offset = 5;
+    assert(fseek(book, 0, SEEK_END) == 0);
+    recorded.file_bytes = ftell(book) - recorded.file_offset - 16;
+    assert(probe_file(book, recorded, true) && recorded.width == 12 && recorded.height == 8);
+    fit(recorded.width, recorded.height, 6, 4);
+    assert(draw_file(book, recorded, true, screen.data(), 32, 20, 20, 1, 1));
+    assert(screen[33] == red);
+    ++recorded.file_offset;
+    assert(!probe_file(book, recorded, true));
+    fclose(book);
+
     using namespace document;
     TestPages out;
     Limits limits{4096, 4096, 10};
     Layout layout(out, 30, 3, limits);
     const std::string markup = R"(<html><head><img src="hidden.jpg"/></head><body><p>before</p><img src="one&amp;two.jpg"/><p>after</p><img src="missing.jpg" alt="fallback"/></body></html>)";
     unsigned calls = 0;
-    auto handler = [&](const std::string &src) {
+    auto handler = [&](const std::string &src, const std::string &) {
         ++calls;
         assert(src == "one&two.jpg" || src == "missing.jpg");
         return src == "missing.jpg" ? ImageResult::Unavailable
@@ -87,7 +101,7 @@ int main(int argc, char **argv)
     Layout cover(image_only, 30, 3, limits);
     const std::string illustration = "<html> \n<head></head> \n<body> \n<div> <img src=\"cover.jpg\" /></div></body></html>";
     assert(read_html_data(illustration.data(), illustration.size(), cover, limits, Encoding::Utf8, true,
-                          [&](const std::string &) {
+                          [&](const std::string &, const std::string &) {
                               return cover.illustration(0, 3) ? ImageResult::Inserted : ImageResult::Failed;
                           }) == Ok);
     assert(cover.section_break() && cover.finish() == Ok);

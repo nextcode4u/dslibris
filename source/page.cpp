@@ -74,6 +74,9 @@ void Page::Draw(Text *ts)
     ts->SetStyle(TEXT_STYLE_REGULAR);
     const bool dsi = isDSiMode();
     epub_image::Archive artwork(dsi);
+    auto close_file = [](FILE *file) { fclose(file); };
+    std::unique_ptr<FILE, decltype(close_file)> image_file(nullptr, close_file);
+    std::string current_image_file;
 #ifndef OFFSCREEN
     // Keep the current spread visible while the next illustration decodes.
     const size_t screen_pixels = size_t(ts->display.height) * ts->display.height;
@@ -117,15 +120,27 @@ void Page::Draw(Text *ts)
             i += 3;
             if (index < book->Illustrations().size()) {
                 const auto &image = book->Illustrations()[index];
-                if (!artwork.opened()) {
-                    std::string path = std::string(book->GetFolderName()) + "/" + book->GetFileName();
-                    artwork.open(path.c_str());
-                }
                 const int x = (ts->display.width - image.width + ts->margin.left - ts->margin.right) / 2;
                 const int y = ts->GetPenY() - ts->GetHeight();
-                if (!artwork.draw(image, ts->GetScreen(), ts->display.height,
-                                  ts->display.width, ts->display.height, x, y))
-                    ts->PrintString("[Image unavailable]");
+                bool drawn = false;
+                if (image.file_bytes) {
+                    std::string path = std::string(book->GetFolderName()) + "/" +
+                                       (image.member.empty() ? book->GetFileName() : image.member.c_str());
+                    if (current_image_file != path) {
+                        current_image_file = path;
+                        image_file.reset(fopen(path.c_str(), "rb"));
+                    }
+                    drawn = epub_image::draw_file(image_file.get(), image, dsi, ts->GetScreen(), ts->display.height,
+                                                  ts->display.width, ts->display.height, x, y);
+                } else {
+                    if (!artwork.opened()) {
+                        std::string path = std::string(book->GetFolderName()) + "/" + book->GetFileName();
+                        artwork.open(path.c_str());
+                    }
+                    drawn = artwork.draw(image, ts->GetScreen(), ts->display.height,
+                                         ts->display.width, ts->display.height, x, y);
+                }
+                if (!drawn) ts->PrintString("[Image unavailable]");
             }
             continue;
         }
